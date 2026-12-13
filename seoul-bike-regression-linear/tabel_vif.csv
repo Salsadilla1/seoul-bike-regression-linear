@@ -1,0 +1,12 @@
+﻿Fitur,VIF_dengan_dew,VIF_tanpa_dew
+Temperature(°C),87.73,1.672
+Humidity(%),20.488,2.559
+Wind speed (m/s),1.297,1.295
+Visibility (10m),1.601,1.591
+Solar Radiation (MJ/m2),2.022,1.925
+Rainfall(mm),1.085,1.071
+Snowfall (cm),1.108,1.102
+Dew point temperature(°C),116.494,
+Hour,1.185,1.183
+Month,1.116,1.116
+DayOfWeek,1.01,1.003

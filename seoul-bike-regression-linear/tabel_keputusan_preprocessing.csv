@@ -1,0 +1,13 @@
+﻿No.,Tahapan,Metode,Hasil,Keputusan,Alasan
+1,Pemeriksaan data,"info(), isna(), duplicated()",8.760×14; 0 missing; 0 duplikat,Lanjut tanpa penghapusan baris,Kualitas data baik; imputer tetap disiapkan untuk data baru.
+2,Functioning Day,Cross-tab dengan target,295 baris 'No'; 295 (100%) target = 0,Dipertahankan,Nol adalah kondisi nyata (layanan tutup); model perlu belajar aturan ini; 223 baris ada di data uji.
+3,Outlier Rainfall,IQR (Q1 = Q3 = 0),"528 outlier (6,03%)",Dipertahankan,IQR degenerat karena Q1 = Q3 = 0; hujan ekstrem justru menurunkan sewa.
+4,Outlier Snowfall,IQR (Q1 = Q3 = 0),"443 outlier (5,06%)",Dipertahankan,Sama seperti hujan; salju ekstrem membawa sinyal cuaca penting.
+5,Outlier Wind speed,"IQR, batas atas 4,4 m/s","161 outlier (1,84%)",Dipertahankan,Angin kuat berpengaruh nyata; Decision Tree tidak sensitif terhadap pencilan.
+6,Transformasi target,Histogram + skewness,"Skew asli 1,153; log1p -1,832",Tidak ditransformasi,log1p memperburuk kemiringan karena 295 nilai nol; target tetap dalam unit sepeda.
+7,Multikolinearitas,Correlation matrix + VIF,"r(T,Dew) = 0,913; VIF Dew 116,49; Temp 87,73",Dew point dibuang (default),"Setelah dibuang VIF Temp 1,67 dan Humidity 2,56; opsi Ridge tersedia via parameter."
+8,Ekstraksi tanggal,to_datetime + dt.month/day_of_week,Month 1–12; DayOfWeek 0–6; 0 gagal,Date dibuang setelah ekstraksi,Menangkap pola musiman dan harian tanpa menyimpan teks tanggal.
+9,Encoding kategori,One-Hot dengan drop_first,Seasons 3 + Holiday 1 + Functioning Day 1 = 5 kolom,Dipakai,Menghindari dummy trap; kategori acuan tetap konsisten di latih dan uji.
+10,Encoding Hour,One-Hot vs sin/cos,23 kolom vs 2 kolom,Sin/cos dipilih,"Siklus 24 jam terjaga, ringkas, dan kompatibel dengan dua jenis model."
+11,Pembagian data,Split berurutan waktu 80/20,7008 latih / 1752 uji,Dipakai,Mencegah kebocoran waktu; menyimulasikan prediksi periode masa depan.
+12,Data leakage,Pipeline + ColumnTransformer,Imputer/scaler di-fit hanya pada latih,Dipakai,Data uji hanya ditransformasi; target tidak pernah masuk ke X.

@@ -1,0 +1,20 @@
+# Dependensi proyek Seoul Bike Regression Linear
+# Aplikasi Streamlit + pelatihan ulang model aplikasi
+# Catatan: scikit-learn dipatok 1.9.1 karena model_app.joblib dan model.joblib
+# dibuat dengan versi tersebut. Bila memakai versi lain, jalankan ulang
+# `python train_app_model.py` agar model tersimpan dengan versi Anda.
+
+streamlit==1.68.0
+scikit-learn==1.9.1
+pandas>=2.2,<4.0
+numpy>=1.26,<3.0
+joblib>=1.4,<2.0
+plotly>=5.24,<8.0
+
+# Notebook: eksplorasi, VIF, dan uji asumsi residual
+matplotlib>=3.8,<4.0
+seaborn>=0.13,<1.0
+statsmodels>=0.14,<1.0
+scipy>=1.11,<2.0
+openpyxl>=3.1,<4.0
+jupyter>=1.0,<2.0
