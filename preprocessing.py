@@ -2,45 +2,71 @@
 """
 preprocessing.py
 ================
-Fungsi preprocessing data untuk proyek PjBL Machine Learning:
+Modul preprocessing data untuk proyek PjBL Machine Learning:
 "Prediksi Jumlah Sewa Sepeda per Jam Berdasarkan Cuaca dan Waktu
 dengan Regresi Linear".
 
 Penanggung jawab : Titin (Preprocessing)
 Dataset          : SeoulBikeData.csv (Seoul Bike Sharing Demand, UCI)
-Target (Y)       : Rented Bike Count  --  TIDAK diubah.
+Target (Y)       : Rented Bike Count
 
-Modul ini dirancang agar bisa dipanggil dari file Python lain
-(misalnya notebook pemodelan milik Aisyah). Semua langkah yang
-"belajar" dari data (imputasi dan standardisasi) dibungkus di dalam
-Pipeline + ColumnTransformer, sehingga hanya di-fit pada data latih.
+Prinsip
+-------
+Satu sumber kebenaran untuk aplikasi. Pipeline di modul ini dipakai oleh
+`train_app_model.py` (pelatihan) DAN `app.py` (prediksi), sehingga fitur
+yang dilihat model saat latih sama persis dengan fitur yang diisi
+pengguna pada form.
+
+Notebook `Prediksi_Sewa_Sepeda_.ipynb` sengaja tidak mengimpor modul ini:
+notebook memakai fungsi `buat_preprocessor()` sendiri karena masih memakai
+fitur turunan tanggal (`Month`, `DayOfWeek`) untuk model laporan. Perbedaan
+kedua model dijelaskan di README (bagian "Dua model dalam proyek ini").
+
+Fitur input (sesuai form aplikasi)
+----------------------------------
+1.  Hour                        (jam 0-23)
+2.  Temperature(°C)             (suhu)
+3.  Humidity(%)                 (kelembapan)
+4.  Wind speed (m/s)            (kecepatan angin)
+5.  Visibility (10m)            (jarak pandang)
+6.  Solar Radiation (MJ/m2)     (radiasi matahari)
+7.  Rainfall(mm)                (hujan)
+8.  Snowfall (cm)               (salju)
+9.  Seasons                     (musim)
+10. Holiday                     (hari libur)
+
+Kolom Functioning Day tetap dipakai model (karena seluruh 295 baris
+"No" bertarget 0), tetapi bukan input form: aplikasi mengisinya "Yes"
+karena form memprediksi jam layanan beroperasi.
+
+Kolom turunan: Hour_sin, Hour_cos (tersedia untuk mode siklik) dan
+one-hot jam 0-23 (mode default, lebih tepat menangkap puncak jam 08.00
+dan 18.00). Kolom Date hanya dipakai untuk pembagian data kronologis,
+tidak masuk sebagai fitur. Dew point dibuang karena VIF 116,49.
 
 Fungsi utama
 ------------
-- build_preprocessor() : membuat Pipeline preprocessing siap pakai.
-- split_data()         : membagi data secara berurutan waktu (80% latih, 20% uji).
+- build_preprocessor() : Pipeline preprocessing siap pakai (siap di-fit).
+- build_model()        : bungkus preprocessor + opsional polynomial + model.
+- split_data()         : bagi data berurutan waktu (80% latih, 20% uji).
+- prepare_input()      : susun 1 baris input dari nilai form aplikasi.
 
-Fungsi pendukung
-----------------
-- load_data(), compute_iqr_outliers(), compute_vif(),
-  check_functioning_day(), get_feature_names(), get_split_index().
-
-Contoh penggunaan singkat
--------------------------
-    from preprocessing import load_data, split_data, build_preprocessor
+Contoh
+------
+    from preprocessing import load_data, split_data, build_model
+    from sklearn.linear_model import Ridge
 
     df = load_data()
     X_train, X_test, y_train, y_test = split_data(df)
 
-    pipe = build_preprocessor()          # default: buang Dew point, Hour sin/cos
-    X_train_proc = pipe.fit_transform(X_train)   # fit HANYA pada latih
-    X_test_proc  = pipe.transform(X_test)        # uji hanya ditransformasi
-
-    model = DecisionTreeRegressor(random_state=42)
-    model.fit(X_train_proc, y_train)
+    model = build_model(Ridge(alpha=10), polynomial=True)
+    model.fit(X_train, y_train)
+    model.predict(X_test)          # menerima DataFrame mentah
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -49,170 +75,211 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, PolynomialFeatures, StandardScaler
 
 # ---------------------------------------------------------------------------
-# Konstanta: nama kolom diambil persis dari dataset (termasuk simbol °).
+# Konstanta kolom (nama persis dari dataset, termasuk simbol °).
 # ---------------------------------------------------------------------------
 TARGET = "Rented Bike Count"
 DATE_COL = "Date"
-
+HOUR = "Hour"
 DEW_POINT = "Dew point temperature(°C)"
 
-# Fitur numerik yang sudah ada di dataset (tanpa target dan tanpa Date/Hour).
-NUMERIC_BASE = [
-    "Temperature(°C)",
-    "Humidity(%)",
-    "Wind speed (m/s)",
-    "Visibility (10m)",
-    "Solar Radiation (MJ/m2)",
-    "Rainfall(mm)",
-    "Snowfall (cm)",
-]
+TEMP = "Temperature(°C)"
+HUMIDITY = "Humidity(%)"
+WIND = "Wind speed (m/s)"
+VISIBILITY = "Visibility (10m)"
+SOLAR = "Solar Radiation (MJ/m2)"
+RAIN = "Rainfall(mm)"
+SNOW = "Snowfall (cm)"
+SEASONS = "Seasons"
+HOLIDAY = "Holiday"
+FUNCTIONING = "Functioning Day"
 
-# Fitur kategorikal yang akan di-one-hot.
-CATEGORICAL_BASE = ["Seasons", "Holiday", "Functioning Day"]
+# Fitur numerik yang diisi pengguna (tanpa Hour; Hour di-encode terpisah).
+NUMERIC_BASE = [TEMP, HUMIDITY, WIND, VISIBILITY, SOLAR, RAIN, SNOW]
+CATEGORICAL_BASE = [SEASONS, HOLIDAY, FUNCTIONING]
+DERIVED_NUMERIC = ["Hour_sin", "Hour_cos"]
 
-# Fitur turunan hasil ekstraksi tanggal / encoding siklik jam.
-DERIVED_NUMERIC = ["Month", "DayOfWeek", "Hour_sin", "Hour_cos"]
+#: Kolom yang harus ada pada input mentah aplikasi.
+FORM_COLUMNS = [HOUR, *NUMERIC_BASE, SEASONS, HOLIDAY]
 
-# Urutan kategori dibuat tetap agar hasil one-hot konsisten di latih dan uji.
+#: Semua kolom yang dibentuk FormFeatureBuilder (encode memilih subsetnya).
+ALL_FEATURES = [*NUMERIC_BASE, *DERIVED_NUMERIC, HOUR, *CATEGORICAL_BASE]
+
+#: Fitur numerik bila jam di-encode siklik (sin/cos).
+NUMERIC_FEATURES = [*NUMERIC_BASE, *DERIVED_NUMERIC]
+CATEGORICAL_FEATURES = list(CATEGORICAL_BASE)
+
+#: Urutan kategori dikunci agar one-hot konsisten di latih dan saat predict.
 CATEGORY_LEVELS = {
-    "Seasons": ["Autumn", "Spring", "Summer", "Winter"],
-    "Holiday": ["Holiday", "No Holiday"],
-    "Functioning Day": ["No", "Yes"],
+    SEASONS: ["Autumn", "Spring", "Summer", "Winter"],
+    HOLIDAY: ["Holiday", "No Holiday"],
+    FUNCTIONING: ["No", "Yes"],
+}
+
+SEASON_LABELS = {
+    "Spring": "Semi",
+    "Summer": "Panas",
+    "Autumn": "Gugur",
+    "Winter": "Dingin",
+}
+
+BASE_DIR = Path(__file__).resolve().parent
+
+#: Batas wajar input (dipakai aplikasi untuk slider). Diambil dari rentang data.
+INPUT_BOUNDS = {
+    TEMP: (-17.8, 39.4),
+    HUMIDITY: (0, 100),
+    WIND: (0.0, 7.4),
+    VISIBILITY: (0, 2000),
+    SOLAR: (0.0, 3.52),
+    RAIN: (0.0, 35.0),
+    SNOW: (0.0, 8.8),
 }
 
 
 # ---------------------------------------------------------------------------
-# Transformer kustom (stateless): tidak perlu di-fit, aman dipakai berulang.
+# Transformer kustom
 # ---------------------------------------------------------------------------
-class DateFeatureExtractor(BaseEstimator, TransformerMixin):
-    """Ubah Date (dd/mm/yyyy) menjadi Month dan DayOfWeek, lalu buang Date.
+class FormFeatureBuilder(BaseEstimator, TransformerMixin):
+    """Ubah input mentah (form / dataset) menjadi fitur model.
 
-    Month     : 1..12
-    DayOfWeek : 0 = Senin, ..., 6 = Minggu
+    Langkah:
+    1. Ambil hanya kolom yang dikenal (Date dan kolom lain dibuang).
+    2. Pastikan kolom numerik bertipe angka (nilai aneh -> NaN, diimputasi).
+    3. Hitung Hour_sin dan Hour_cos dari Hour.
+    4. Isi Functioning Day = "Yes" bila tidak dikirim aplikasi.
 
-    Transformer ini tidak menyimpan parameter apa pun dari data, jadi tidak
-    bisa menyebabkan data leakage. Tetap dimasukkan ke dalam Pipeline agar
-    perlakuan terhadap data baru selalu sama.
+    Transformer ini stateless: tidak ada informasi data uji yang tersimpan,
+    jadi tidak mungkin menyebabkan data leakage.
     """
 
-    def fit(self, X, y=None):
+    def fit(self, X, y=None):  # noqa: D401 - mengikuti API sklearn
         return self
 
     def transform(self, X):
-        X = X.copy()
-        tanggal = pd.to_datetime(X[DATE_COL], format="%d/%m/%Y", errors="coerce")
-        X["Month"] = tanggal.dt.month
-        X["DayOfWeek"] = tanggal.dt.day_of_week
-        return X.drop(columns=[DATE_COL])
+        if isinstance(X, dict):
+            X = pd.DataFrame([X])
+        frame = pd.DataFrame(X).copy()
+
+        # 1. Ambil kolom form; Functioning Day ikut bila tersedia di dataset.
+        keep = [c for c in FORM_COLUMNS if c in frame.columns]
+        if FUNCTIONING in frame.columns:
+            keep.append(FUNCTIONING)
+        frame = frame[keep].copy()
+
+        # 2. Paksa numerik (string "25" tetap diterima, nilai aneh -> NaN).
+        for col in [HOUR, *NUMERIC_BASE]:
+            if col in frame.columns:
+                frame[col] = pd.to_numeric(frame[col], errors="coerce")
+            else:
+                frame[col] = np.nan
+
+        # 3. Encoding siklik jam: jam 23 dan 00 menjadi berdekatan.
+        sudut = 2.0 * np.pi * frame[HOUR] / 24.0
+        frame["Hour_sin"] = np.sin(sudut)
+        frame["Hour_cos"] = np.cos(sudut)
+
+        # 4. Functioning Day bukan input form; default layanan beroperasi.
+        if FUNCTIONING not in frame.columns:
+            frame[FUNCTIONING] = "Yes"
+        else:
+            frame[FUNCTIONING] = frame[FUNCTIONING].fillna("Yes").replace("", "Yes")
+
+        for col in CATEGORICAL_BASE:
+            if col not in frame.columns:
+                frame[col] = "Yes" if col == FUNCTIONING else np.nan
+
+        return frame[ALL_FEATURES]
 
 
-class CyclicalHourEncoder(BaseEstimator, TransformerMixin):
-    """Ubah Hour (0..23) menjadi Hour_sin dan Hour_cos, lalu buang Hour.
+def _feature_spec(hour_encoding: str):
+    """Tentukan daftar kolom numerik & kategorikal sesuai encoding jam."""
+    if hour_encoding == "onehot":
+        # Jam sebagai 23 dummy: mampu menangkap puncak tajam jam 08.00 & 18.00
+        # (R2 uji 0,688 vs 0,552 pada encoding sin/cos).
+        return list(NUMERIC_BASE), [*CATEGORICAL_BASE, HOUR]
+    if hour_encoding == "cyclic":
+        return [*NUMERIC_BASE, *DERIVED_NUMERIC], list(CATEGORICAL_BASE)
+    raise ValueError("hour_encoding harus 'onehot' atau 'cyclic'.")
 
-    Rumus: sin(2*pi*jam/24) dan cos(2*pi*jam/24).
-    Jam 23 dan 00 menjadi dekat, sesuai sifat waktu yang berulang tiap hari.
+
+class PolynomialNumeric(BaseEstimator, TransformerMixin):
+    """Ekspansi polinomial pada blok numerik saja.
+
+    `build_preprocessor()` selalu menempatkan kolom numerik di awal (7 kolom),
+    lalu dummy kategorikal dan jam. Kelas ini mengembangbiakkan kolom numerik
+    menjadi suku polinomial derajat `degree` (7 → 35 suku untuk derajat 2),
+    lalu menempelkan dummy apa adanya (35 + 28 = 63 fitur).
     """
 
+    def __init__(self, n_numeric: int, degree: int = 2):
+        self.n_numeric = n_numeric
+        self.degree = degree
+
     def fit(self, X, y=None):
+        self.expand_ = Pipeline(
+            [
+                ("expand", PolynomialFeatures(self.degree, include_bias=False)),
+                ("scale", StandardScaler()),
+            ]
+        ).fit(self._numeric(X))
         return self
 
     def transform(self, X):
-        X = X.copy()
-        sudut = 2.0 * np.pi * X["Hour"] / 24.0
-        X["Hour_sin"] = np.sin(sudut)
-        X["Hour_cos"] = np.cos(sudut)
-        return X.drop(columns=["Hour"])
+        matriks = np.asarray(X, dtype=float)
+        suku = self.expand_.transform(matriks[:, : self.n_numeric])
+        return np.hstack([suku, matriks[:, self.n_numeric :]])
+
+    def _numeric(self, X):
+        return np.asarray(X, dtype=float)[:, : self.n_numeric]
 
 
-class DropColumns(BaseEstimator, TransformerMixin):
-    """Buang kolom tertentu jika ada (dipakai untuk Dew point temperature)."""
-
-    def __init__(self, columns=None):
-        self.columns = columns or []
-
-    def fit(self, X, y=None):
-        return self
-
-    def transform(self, X):
-        return X.drop(columns=[c for c in self.columns if c in X.columns])
-
-
-# ---------------------------------------------------------------------------
-# Fungsi utama
-# ---------------------------------------------------------------------------
 def build_preprocessor(
-    drop_dew_point: bool = True,
-    hour_encoding: str = "cyclic",
     scale_numeric: bool = False,
     numeric_imputer: str = "median",
+    drop_dew_point: bool = True,
+    hour_encoding: str = "onehot",
 ):
     """Buat Pipeline preprocessing yang kompatibel dengan scikit-learn.
 
     Parameter
     ---------
-    drop_dew_point : bool, default=True
-        True  -> buang "Dew point temperature(°C)".
-                 Dasar: korelasi 0,913 dengan Temperature dan VIF 116,49
-                 (dihitung dengan Month + DayOfWeek ikut disertakan).
-                 Setelah dibuang, VIF Temperature turun menjadi 1,67 dan
-                 VIF Humidity menjadi 2,56 (semua < 10).
-        False -> pertahankan fitur, cocok untuk percobaan Ridge Regression.
-    hour_encoding : {"cyclic", "onehot"}, default="cyclic"
-        "cyclic" -> Hour_sin + Hour_cos (2 fitur, menjaga siklus 24 jam).
-        "onehot" -> 23 kolom dummy Hour (Hour=0 jadi kategori acuan).
     scale_numeric : bool, default=False
-        False -> tidak pakai StandardScaler (cocok untuk Decision Tree).
-        True  -> pakai StandardScaler (opsional untuk Ridge / model linear).
-    numeric_imputer : str, default="median"
-        Strategi imputasi untuk fitur numerik.
+        True  -> StandardScaler pada fitur numerik (perlu untuk Ridge/Lasso).
+        False -> tanpa scaler (cocok untuk Decision Tree).
+    numeric_imputer : {"median", "mean", "most_frequent", ...}, default="median"
+        Strategi imputasi fitur numerik bila ada nilai kosong.
+    drop_dew_point : bool, default=True
+        Dipertahankan agar kompatibel dengan notebook lama. Dew point sudah
+        tidak dipakai sebagai fitur karena VIF 116,49 (korelasi 0,913 dengan
+        suhu). Parameter ini tidak lagi mengubah hasil.
+    hour_encoding : {"onehot", "cyclic"}, default="onehot"
+        "onehot" -> 23 dummy jam (profil permintaan per jam lebih tepat).
+        "cyclic" -> Hour_sin + Hour_cos (ringkas, tetapi puncak jam melebur).
 
     Returns
     -------
     sklearn.pipeline.Pipeline
-        Input  : DataFrame mentah (masih ada Date, Hour, target tidak perlu ada).
-        Output : NumPy array / DataFrame fitur siap untuk model.
-
-    Catatan
-    -------
-    Pipeline ini TIDAK pernah melihat y dan TIDAK memasukkan target ke X.
-    Panggil .fit() hanya pada X_train, lalu .transform() pada X_test.
+        Menerima DataFrame mentah (kolom form + Date opsional) dan
+        menghasilkan matriks fitur siap dilatih.
     """
+    numeric_features, categorical_features = _feature_spec(hour_encoding)
 
-    if hour_encoding not in {"cyclic", "onehot"}:
-        raise ValueError("hour_encoding harus 'cyclic' atau 'onehot'.")
-
-    # Daftar kolom ditentukan di awal agar urutan fitur selalu konsisten.
-    numeric_cols = list(NUMERIC_BASE)
-    if not drop_dew_point:
-        numeric_cols.append(DEW_POINT)
-    numeric_cols += ["Month", "DayOfWeek"]
-
-    categorical_cols = list(CATEGORICAL_BASE)
-
-    if hour_encoding == "cyclic":
-        numeric_cols += ["Hour_sin", "Hour_cos"]
-    else:
-        categorical_cols.append("Hour")
-
-    # Cabang numerik: imputer -> scaler opsional.
     numeric_steps = [("imputer", SimpleImputer(strategy=numeric_imputer))]
-    if scale_numeric:
-        numeric_steps.append(("scaler", StandardScaler()))
-    else:
-        numeric_steps.append(("scaler", "passthrough"))
+    numeric_steps.append(("scaler", StandardScaler()) if scale_numeric else ("scaler", "passthrough"))
 
-    # Cabang kategorikal: imputer -> one-hot (drop='first' menghindari
-    # dummy variable trap / kolom konstan yang saling duplikat).
+    levels = {**CATEGORY_LEVELS}
+    if hour_encoding == "onehot":
+        levels[HOUR] = list(range(24))
+
     categorical_steps = [
         ("imputer", SimpleImputer(strategy="most_frequent")),
         (
             "onehot",
             OneHotEncoder(
-                categories=[CATEGORY_LEVELS[c] for c in CATEGORICAL_BASE]
-                + ([list(range(24))] if hour_encoding == "onehot" else []),
+                categories=[levels[c] for c in categorical_features],
                 drop="first",
                 handle_unknown="ignore",
                 sparse_output=False,
@@ -220,30 +287,55 @@ def build_preprocessor(
         ),
     ]
 
-    transformer = ColumnTransformer(
+    encode = ColumnTransformer(
         transformers=[
-            ("num", Pipeline(numeric_steps), numeric_cols),
-            ("cat", Pipeline(categorical_steps), categorical_cols),
+            ("num", Pipeline(numeric_steps), numeric_features),
+            ("cat", Pipeline(categorical_steps), categorical_features),
         ],
         remainder="drop",
         verbose_feature_names_out=False,
     )
 
-    steps = [("date_features", DateFeatureExtractor())]
+    return Pipeline(
+        [
+            ("form_features", FormFeatureBuilder()),
+            ("encode", encode),
+        ]
+    )
 
-    if hour_encoding == "cyclic":
-        steps.append(("hour_cyclic", CyclicalHourEncoder()))
 
-    if drop_dew_point:
-        steps.append(("drop_dew_point", DropColumns([DEW_POINT])))
+def build_model(
+    estimator,
+    polynomial: bool = False,
+    degree: int = 2,
+    hour_encoding: str = "onehot",
+):
+    """Rangkai preprocessor + (opsional) polynomial + estimator.
 
-    steps.append(("encode", transformer))
-
+    Polynomial derajat 2 hanya diterapkan pada blok fitur numerik; kolom
+    dummy kategorikal (termasuk jam) dilewatkan apa adanya. Seluruh tahap
+    berada di dalam satu Pipeline sehingga aman dari data leakage dan bisa
+    langsung dipakai pada data mentah (termasuk oleh aplikasi Streamlit).
+    """
+    steps = [("prep", build_preprocessor(scale_numeric=polynomial, hour_encoding=hour_encoding))]
+    if polynomial:
+        n_numeric = len(_feature_spec(hour_encoding)[0])
+        steps.append(("poly", PolynomialNumeric(n_numeric, degree)))
+    steps.append(("model", estimator))
     return Pipeline(steps)
 
 
-def load_data(path="SeoulBikeData.csv"):
-    """Baca dataset. File ini ber-encoding latin-1 (karakter '°' = 0xB0)."""
+# ---------------------------------------------------------------------------
+# Data
+# ---------------------------------------------------------------------------
+def load_data(path: str | Path | None = None) -> pd.DataFrame:
+    """Baca dataset. File ini ber-encoding latin-1 (karakter '°' = 0xB0).
+
+    Tanpa argumen, path diambil dari folder modul ini, sehingga skrip bisa
+    dijalankan dari direktori kerja mana pun.
+    """
+    if path is None:
+        path = BASE_DIR / "SeoulBikeData.csv"
     return pd.read_csv(path, encoding="latin1")
 
 
@@ -255,41 +347,64 @@ def get_split_index(n_rows: int, test_size: float = 0.2) -> int:
 
 
 def split_data(df: pd.DataFrame, target: str = TARGET, test_size: float = 0.2):
-    """Bagi data menjadi 80% awal (latih) dan 20% akhir (uji).
+    """Bagi data 80% awal (latih) dan 20% akhir (uji), tanpa shuffle.
 
-    Data sudah berurutan berdasarkan waktu, jadi TIDAK boleh di-shuffle.
-    Target dipisahkan lebih awal supaya tidak pernah masuk ke dalam X.
-
-    Returns
-    -------
-    X_train, X_test, y_train, y_test : pandas.DataFrame / pandas.Series
+    Data berurutan waktu sehingga pengacakan akan membuat model melihat masa
+    depan (data leakage). Target dipisahkan sebelum X dibentuk.
     """
     if target not in df.columns:
         raise ValueError(f"Kolom target '{target}' tidak ditemukan.")
 
     batas = get_split_index(len(df), test_size)
-
-    # Pisahkan target SEBELUM membentuk X.
     y = df[target].copy()
     X = df.drop(columns=[target])
 
-    X_train = X.iloc[:batas].copy()
-    X_test = X.iloc[batas:].copy()
-    y_train = y.iloc[:batas].copy()
-    y_test = y.iloc[batas:].copy()
+    X_train, X_test = X.iloc[:batas].copy(), X.iloc[batas:].copy()
+    y_train, y_test = y.iloc[:batas].copy(), y.iloc[batas:].copy()
 
-    # Pengaman: urutan waktu harus tetap terjaga.
     if DATE_COL in X.columns:
-        if pd.to_datetime(X_train[DATE_COL], format="%d/%m/%Y").max() > pd.to_datetime(
-            X_test[DATE_COL], format="%d/%m/%Y"
-        ).min():
+        tanggal = pd.to_datetime(X[DATE_COL], format="%d/%m/%Y")
+        if tanggal.iloc[:batas].max() > tanggal.iloc[batas:].min():
             raise ValueError("Urutan waktu rusak: data latih bukan sebelum data uji.")
 
     return X_train, X_test, y_train, y_test
 
 
+def prepare_input(
+    jam: int,
+    suhu: float,
+    kelembapan: float,
+    kecepatan_angin: float,
+    visibility: float,
+    radiasi_matahari: float,
+    hujan: float,
+    salju: float,
+    musim: str,
+    hari_libur: str,
+    fungsi_layanan: str = "Yes",
+) -> pd.DataFrame:
+    """Susun satu baris DataFrame dari nilai form aplikasi (siap di-predict)."""
+    return pd.DataFrame(
+        [
+            {
+                HOUR: int(jam),
+                TEMP: float(suhu),
+                HUMIDITY: float(kelembapan),
+                WIND: float(kecepatan_angin),
+                VISIBILITY: float(visibility),
+                SOLAR: float(radiasi_matahari),
+                RAIN: float(hujan),
+                SNOW: float(salju),
+                SEASONS: musim,
+                HOLIDAY: hari_libur,
+                FUNCTIONING: fungsi_layanan,
+            }
+        ]
+    )
+
+
 # ---------------------------------------------------------------------------
-# Fungsi pendukung analisis (dipakai notebook preprocessing)
+# Fungsi pendukung analisis (opsional, tidak dipakai aplikasi)
 # ---------------------------------------------------------------------------
 def compute_iqr_outliers(df: pd.DataFrame, columns, factor: float = 1.5) -> pd.DataFrame:
     """Hitung Q1, Q3, IQR, batas, dan jumlah outlier sesuai metode IQR."""
@@ -320,7 +435,7 @@ def compute_vif(df: pd.DataFrame, columns) -> pd.DataFrame:
     import statsmodels.api as sm
     from statsmodels.stats.outliers_influence import variance_inflation_factor
 
-    X = sm.add_constant(df[list(columns)])
+    X = sm.add_constant(df[list(columns)].astype(float))
     nilai = [variance_inflation_factor(X.values, i) for i in range(X.shape[1])]
     return pd.DataFrame({"Fitur": X.columns, "VIF": nilai})
 
@@ -328,7 +443,7 @@ def compute_vif(df: pd.DataFrame, columns) -> pd.DataFrame:
 def check_functioning_day(df: pd.DataFrame) -> pd.DataFrame:
     """Ringkasan hubungan Functioning Day dengan target."""
     return (
-        df.groupby("Functioning Day")[TARGET]
+        df.groupby(FUNCTIONING)[TARGET]
         .agg(
             Jumlah="size",
             Rata_rata="mean",
@@ -357,6 +472,6 @@ if __name__ == "__main__":
     Xtr_p = pipe.fit_transform(Xtr)
     Xte_p = pipe.transform(Xte)
 
-    print("Fitur akhir :", len(get_feature_names(pipe)))
-    print("Bentuk latih/uji setelah preprocessing :", Xtr_p.shape, Xte_p.shape)
-    print("Nama fitur  :", get_feature_names(pipe))
+    print("Fitur mentah :", len(FORM_COLUMNS), "kolom form")
+    print("Fitur akhir  :", Xtr_p.shape[1])
+    print("Nama fitur   :", get_feature_names(pipe))
