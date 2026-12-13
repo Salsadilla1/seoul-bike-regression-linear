@@ -1,0 +1,9 @@
+Model,RMSE CV,MAE latih,RMSE latih,R2 latih,MAE uji,RMSE uji,R2 uji,Parameter terbaik
+Baseline (rata-rata),644.742,519.91,644.83,0.0,520.94,645.482,-0.0,{}
+Linear Regression (OLS),430.845,321.519,429.784,0.556,330.641,439.86,0.536,{}
+Ridge,430.765,321.35,429.804,0.556,330.37,439.75,0.536,"{""alpha"": 10}"
+Lasso,430.838,321.501,429.786,0.556,330.605,439.842,0.536,"{""alpha"": 0.1}"
+ElasticNet,430.763,321.286,429.823,0.556,330.264,439.718,0.536,"{""alpha"": 0.01, ""l1_ratio"": 0.8}"
+Polinomial derajat 2 + Ridge,374.304,269.555,364.357,0.681,278.326,381.187,0.651,"{""model__alpha"": 0.001}"
+Polinomial + Ridge (target log1p),477.299,300.541,466.343,0.477,301.737,475.724,0.457,"{""model__regressor__alpha"": 1000}"
+Decision Tree (pembanding),231.262,77.023,132.096,0.958,139.785,247.005,0.854,"{""max_depth"": 16, ""min_samples_leaf"": 5}"

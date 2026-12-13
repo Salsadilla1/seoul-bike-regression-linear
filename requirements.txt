@@ -1,0 +1,9 @@
+# Dependensi aplikasi Streamlit Seoul Bike
+# Catatan: scikit-learn dipatok 1.6.1 karena model.joblib dibuat dengan versi tersebut.
+
+streamlit>=1.40,<2.0
+scikit-learn==1.6.1
+pandas>=2.2,<4.0
+numpy>=1.26,<3.0
+joblib>=1.4,<2.0
+plotly>=5.24,<7.0
