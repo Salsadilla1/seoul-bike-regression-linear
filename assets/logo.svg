@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Logo Seoul Bike">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f766e"/>
+      <stop offset="0.42" stop-color="#0d9488"/>
+      <stop offset="0.74" stop-color="#4f46e5"/>
+      <stop offset="1" stop-color="#db2777"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.78" cy="0.14" r="0.92">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.36"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="17" fill="url(#bg)"/>
+  <rect width="64" height="64" rx="17" fill="url(#glow)"/>
+  <rect x="0.9" y="0.9" width="62.2" height="62.2" rx="16.2" fill="none"
+        stroke="#ffffff" stroke-opacity="0.26" stroke-width="1.8"/>
+  <g transform="translate(8 7.5) scale(2)" fill="none" stroke="#ffffff" stroke-width="1.9"
+     stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="5.5" cy="17.5" r="3.5"/>
+    <circle cx="18.5" cy="17.5" r="3.5"/>
+    <path d="M5.5 14.2v6.6M18.5 14.2v6.6" stroke-opacity="0.55" stroke-width="0.9"/>
+    <circle cx="15" cy="5" r="1" fill="#ffffff" stroke="none"/>
+    <path d="M12 17.5V14l-3-3 4-3 2 3h3"/>
+  </g>
+</svg>
